@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   Box,
   Button,
@@ -6,6 +6,7 @@ import {
   Typography,
   TextField,
   Stack,
+  Switch,
 } from "@mui/material";
 
 import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
@@ -14,56 +15,96 @@ import { DateCalendar } from "@mui/x-date-pickers/DateCalendar";
 import { PickersDay } from "@mui/x-date-pickers/PickersDay";
 
 export default function App() {
+
   // ===== state =====
   const [currentTime, setCurrentTime] = useState("");
   const [timeInput, setTimeInput] = useState("07:00");
+
   const [selectedDates, setSelectedDates] = useState([]);
-  const [alarms, setAlarms] = useState([]);
   const [openCalendar, setOpenCalendar] = useState(false);
+
+  const [alarms, setAlarms] = useState([]);
+
+  const [alarmSound, setAlarmSound] = useState("/alarm.mp3");
+  const [alarmName, setSoundName] = useState("デフォルト音");
 
   const audioRef = useRef(null);
 
-  // ===== 現在時刻表示 =====
-  // ===== useEffect = 時間を動かし続ける仕組み =====
-  // ===== setInterval～1000); = １秒ごとに処理を繰り返す仕組み =====
-  // ===== setCurrentTime = 画面の時刻を書き換える関数 =====
+  // ===== 現在時刻 =====
   useEffect(() => {
     const timer = setInterval(() => {
       setCurrentTime(new Date().toLocaleTimeString());
     }, 1000);
-// ===== 画面を離れたときタイマーをとめる役割 =====
+
     return () => clearInterval(timer);
   }, []);
 
-  // ===== 日付トグル選択（複数） =====
+  // ===== 日付選択 =====
   const toggleDate = useCallback((date) => {
+
     const formatted = date.format("YYYY-MM-DD");
 
-    setSelectedDates((prev) =>
+    setSelectedDates(prev =>
       prev.includes(formatted)
-        ? prev.filter((d) => d !== formatted)
+        ? prev.filter(d => d !== formatted)
         : [...prev, formatted]
     );
-  },[]);
+
+  }, []);
+
+  // ===== 音楽アップロード =====
+  const handleMusicUpload = useCallback((e) => {
+
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const url = URL.createObjectURL(file);
+
+    setAlarmSound(url);
+    setSoundName(file.name);
+
+  }, []);
 
   // ===== アラーム追加 =====
   const addAlarm = useCallback(() => {
+
     if (!timeInput || selectedDates.length === 0) return;
 
-    const newAlarms = selectedDates.map((date) => ({
+    const newAlarms = selectedDates.map(date => ({
       datetime: `${date}T${timeInput}`,
       isRinging: false,
       hasTriggered: false,
+      enabled: true
     }));
 
-    setAlarms((prev) => [...prev, ...newAlarms]);
+    setAlarms(prev =>
+      [...prev, ...newAlarms].sort(
+        (a, b) => new Date(a.datetime) - new Date(b.datetime)
+      )
+    );
+
     setSelectedDates([]);
     setOpenCalendar(false);
-  },[timeInput, selectedDates]);
 
-  // ===== アラーム停止 =====
+  }, [timeInput, selectedDates]);
+
+  // ===== ON/OFF切り替え =====
+  const toggleAlarm = useCallback((index) => {
+
+    setAlarms(prev =>
+      prev.map((alarm, i) =>
+        i === index
+          ? { ...alarm, enabled: !alarm.enabled }
+          : alarm
+      )
+    );
+
+  }, []);
+
+  // ===== 停止 =====
   const stopAlarm = useCallback((index) => {
-    setAlarms((prev) =>
+
+    setAlarms(prev =>
       prev.map((a, i) =>
         i === index ? { ...a, isRinging: false } : a
       )
@@ -73,99 +114,165 @@ export default function App() {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
     }
-  },[]);
 
-  // ===== アラーム削除 =====
+  }, []);
+
+  // ===== スヌーズ =====
+  const snoozeAlarm = useCallback((index) => {
+
+    const snooze = new Date();
+    snooze.setMinutes(snooze.getMinutes() + 5);
+
+    const yyyy = snooze.getFullYear();
+    const mm = String(snooze.getMonth() + 1).padStart(2, "0");
+    const dd = String(snooze.getDate()).padStart(2, "0");
+    const hh = String(snooze.getHours()).padStart(2, "0");
+    const min = String(snooze.getMinutes()).padStart(2, "0");
+
+    const newDatetime = `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+
+    setAlarms(prev =>
+      prev.map((a, i) =>
+        i === index
+          ? {
+              ...a,
+              datetime: newDatetime,
+              isRinging: false,
+              hasTriggered: false
+            }
+          : a
+      )
+    );
+
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+    }
+
+  }, []);
+
+  // ===== 削除 =====
   const deleteAlarm = useCallback((index) => {
-    setAlarms((prev) => prev.filter((_, i) => i !== index));
-  },[]);
+
+    setAlarms(prev => prev.filter((_, i) => i !== index));
+
+  }, []);
 
   // ===== アラーム判定 =====
   useEffect(() => {
+
     const timer = setInterval(() => {
+
       const now = new Date();
 
-      setAlarms((prev) =>
-        prev.map((alarm) => {
-          const alarmDate = new Date(alarm.datetime);
+      setAlarms(prev =>
+        prev.map(alarm => {
 
-          const match =
-            now.getFullYear() === alarmDate.getFullYear() &&
-            now.getMonth() === alarmDate.getMonth() &&
-            now.getDate() === alarmDate.getDate() &&
-            now.getHours() === alarmDate.getHours() &&
-            now.getMinutes() === alarmDate.getMinutes();
+          if (!alarm.enabled) return alarm;
+
+          const alarmDate = new Date(alarm.datetime);
+          const diff = now - alarmDate;
+
+          const match = diff >= 0 && diff < 60000;
 
           if (match && !alarm.hasTriggered) {
-            audioRef.current?.play();
+
+            if (audioRef.current) {
+              audioRef.current.loop = true;
+              audioRef.current.play();
+            }
+
             return {
               ...alarm,
               isRinging: true,
-              hasTriggered: true,
+              hasTriggered: true
             };
           }
 
           return alarm;
+
         })
       );
+
     }, 1000);
 
     return () => clearInterval(timer);
+
   }, []);
+
+  // ===== ソート =====
+  const sortedAlarms = useMemo(() => {
+
+    return [...alarms].sort(
+      (a, b) => new Date(a.datetime) - new Date(b.datetime)
+    );
+
+  }, [alarms]);
 
   // ===== UI =====
   return (
+
     <Box
       sx={{
-        height: "100vh",
-        width: "100vw",
+        minHeight: "100vh",
+        width : "100vw",
         bgcolor: "primary.light",
         display: "flex",
         justifyContent: "center",
         alignItems: "center",
-        p: 2,
+        p: 2
       }}
     >
-      <Card sx={{ p: 4, width: 450, borderRadius: 4 }}>
+
+      <Card sx={{ p: 4, width: "100%", maxWidth: 450, borderRadius: 4 }}>
+
         <Stack spacing={2} alignItems="center">
+
           <Typography variant="h4" fontWeight="bold">
             アラーム
           </Typography>
 
-          <Typography variant="h5">{currentTime}</Typography>
+          <Typography variant="h5">
+            {currentTime}
+          </Typography>
+
+          <Button variant="outlined" component="label" fullWidth>
+            アラーム音楽を選択
+            <input hidden type="file" accept="audio/*" onChange={handleMusicUpload}/>
+          </Button>
+
+          <Typography variant="body2">
+            現在の音楽：{alarmName}
+          </Typography>
 
           <Button
             variant="outlined"
             fullWidth
-            onClick={() => setOpenCalendar((prev) => !prev)}
+            onClick={() => setOpenCalendar(prev => !prev)}
           >
             日付を選択（{selectedDates.length}件）
           </Button>
 
           {openCalendar && (
+
             <LocalizationProvider dateAdapter={AdapterDayjs}>
+
               <DateCalendar
                 disablePast
                 onChange={toggleDate}
                 renderDay={(day, _value, DayProps) => {
+
                   const formatted = day.format("YYYY-MM-DD");
-                  const isSelected = selectedDates.includes(formatted);
+                  const selected = selectedDates.includes(formatted);
 
                   return (
                     <PickersDay
                       {...DayProps}
                       day={day}
-                      selected={isSelected}
+                      selected={selected}
                       sx={{
-                        bgcolor: isSelected ? "primary.main" : undefined,
-                        color: isSelected ? "white" : undefined,
-                        fontWeight: isSelected ? "bold" : undefined,
-                        borderRadius: "50%",
-                        "&:hover": {
-                          bgcolor: isSelected
-                            ? "primary.dark"
-                            : "action.hover",
-                        },
+                        bgcolor: selected ? "primary.main" : undefined,
+                        color: selected ? "white" : undefined
                       }}
                     />
                   );
@@ -173,14 +280,14 @@ export default function App() {
               />
 
             </LocalizationProvider>
+
           )}
 
           <TextField
             type="time"
             value={timeInput}
-            onChange={(e) => setTimeInput(e.target.value)}
+            onChange={e => setTimeInput(e.target.value)}
             fullWidth
-            inputProps={{ step: 300 }}
           />
 
           <Button
@@ -192,8 +299,10 @@ export default function App() {
             アラーム追加
           </Button>
 
-          <Stack spacing={1} sx={{ width: "100%" }}>
-            {alarms.map((alarm, index) => (
+          <Stack spacing={1} width="100%">
+
+            {sortedAlarms.map((alarm, index) => (
+
               <Stack
                 key={index}
                 direction="row"
@@ -202,37 +311,62 @@ export default function App() {
                 sx={{
                   bgcolor: "grey.100",
                   p: 1,
-                  borderRadius: 2,
+                  borderRadius: 2
                 }}
               >
+
+                <Switch
+                  checked={alarm.enabled}
+                  onChange={() => toggleAlarm(index)}
+                />
+
                 <Typography>
                   {alarm.datetime.replace("T", " ")}
                 </Typography>
 
                 <Stack direction="row" spacing={1}>
+
                   {alarm.isRinging && (
-                    <Button
-                      size="small"
-                      color="error"
-                      onClick={() => stopAlarm(index)}
-                    >
-                      停止
-                    </Button>
+                    <>
+                      <Button
+                        size="small"
+                        color="warning"
+                        onClick={() => snoozeAlarm(index)}
+                      >
+                        スヌーズ
+                      </Button>
+
+                      <Button
+                        size="small"
+                        color="error"
+                        onClick={() => stopAlarm(index)}
+                      >
+                        停止
+                      </Button>
+                    </>
                   )}
+
                   <Button
                     size="small"
                     onClick={() => deleteAlarm(index)}
                   >
                     削除
                   </Button>
+
                 </Stack>
+
               </Stack>
+
             ))}
+
           </Stack>
+
         </Stack>
 
-        <audio ref={audioRef} src="/alarm.mp3" preload="auto" />
+        <audio ref={audioRef} src={alarmSound} preload="auto"/>
+
       </Card>
+
     </Box>
   );
 }
