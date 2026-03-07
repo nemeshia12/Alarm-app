@@ -22,7 +22,7 @@ export default function App() {
   const [openCalendar, setOpenCalendar] = useState(false);
   const [alarms, setAlarms] = useState([]);
 
-  const [alarmSound, setAlarmSound] = useState("/alarm.mp3");
+  const [alarmSound, setAlarmSound] = useState("/Alarm-app/alarm.mp3");
   const [alarmName, setAlarmName] = useState("デフォルト音");
 
   const audioRef = useRef(null);
